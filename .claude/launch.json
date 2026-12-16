@@ -1,0 +1,1 @@
+{"version":"0.0.1","configurations":[{"name":"manas","runtimeExecutable":"node","runtimeArgs":["server.mjs","--dev"],"port":5178}]}
