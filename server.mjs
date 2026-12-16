@@ -5,31 +5,22 @@ import { extname } from 'node:path';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { bundle } from './build.mjs';
-import { route, respond, searchIndex, state, LANGS } from './lib/site.mjs';
-import { renderError } from './lib/render.mjs';
+import { searchIndex, state, LANGS } from './lib/site.mjs';
+import { handle } from './lib/handler.mjs';
 import { sync } from './scripts/sync.mjs';
 const gz = promisify(gzip), PUB = new URL('./public/', import.meta.url), dev = process.argv.includes('--dev');
 const T = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 await bundle();
 
-async function handle(q, r) {
-  const u = new URL(q.url, 'http://localhost'), send = async (status, type, body, cache = 'no-cache') => {
-    const zip = /gzip/.test(q.headers['accept-encoding'] ?? '') && !/webp|woff2/.test(type); if (zip) body = await gz(body);
-    r.writeHead(status, { 'content-type': type, 'cache-control': cache, 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', ...(zip ? { 'content-encoding': 'gzip', vary: 'accept-encoding' } : {}) }); r.end(q.method === 'HEAD' ? undefined : body);
-  };
-  if (!['GET', 'HEAD'].includes(q.method)) return send(405, 'text/plain', 'Method not allowed');
-  if (u.pathname === '/') { r.writeHead(302, { location: '/ru' }).end(); return; }
-  if (/^\/((img|fonts)\/)?[\w-]+\.(js|css|webp|woff2)$/.test(u.pathname)) {
-    try { return await send(200, T[extname(u.pathname)], await readFile(new URL(`.${u.pathname}`, PUB)), dev ? 'no-store' : 'public, max-age=3600'); } catch { return send(404, 'text/plain', 'Not found'); }
-  }
-  const s = u.pathname.match(/^\/(ru|kg|tr|en)\/search\.json$/);
-  if (s) return send(200, 'application/json; charset=utf-8', JSON.stringify(await searchIndex(s[1])));
-  const req = route(u.pathname, u.searchParams);
-  const res = req ? await respond(req) : { status: 404, html: renderError(LANGS.find((l) => u.pathname.startsWith(`/${l}/`)) ?? 'ru', 404) };
-  return send(res.status, 'text/html; charset=utf-8', res.html);
+async function files(q, r) {
+  const p = new URL(q.url, 'http://localhost').pathname;
+  if (!/^\/((img|fonts)\/)?[\w-]+\.(js|css|webp|woff2)$/.test(p)) return handle(q, r);
+  try {
+    let body = await readFile(new URL(`.${p}`, PUB)); const type = T[extname(p)], zip = /gzip/.test(q.headers['accept-encoding'] ?? '') && /js|css/.test(extname(p)); if (zip) body = await gz(body);
+    r.writeHead(200, { 'content-type': type, 'cache-control': dev ? 'no-store' : 'public, max-age=3600', 'x-content-type-options': 'nosniff', ...(zip ? { 'content-encoding': 'gzip', vary: 'accept-encoding' } : {}) }).end(q.method === 'HEAD' ? undefined : body);
+  } catch { r.writeHead(404).end('Not found'); }
 }
-createServer((q, r) => handle(q, r).catch((e) => { console.error(q.url, e); if (!r.headersSent) r.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); r.end('Ошибка сервера'); }))
-  .listen(+process.env.PORT || 5178, process.env.HOST || '127.0.0.1', function () { console.log(`http://localhost:${this.address().port}`); });
+createServer(files).listen(+process.env.PORT || 5178, process.env.HOST || '127.0.0.1', function () { console.log(`http://localhost:${this.address().port}`); });
 
 // автообновление: новости каждые 10 минут, все разделы раз в сутки (и при запуске, если прошло больше суток)
 let busy = false;
